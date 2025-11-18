@@ -1,0 +1,152 @@
+version: '3.8'
+
+###########################################
+# Immich Docker Compose Configuration
+# Multi-user family setup with privacy controls
+###########################################
+
+services:
+  ###########################################
+  # Immich Server
+  ###########################################
+  immich-server:
+    container_name: immich_server
+    image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-release}
+    restart: unless-stopped
+    command: ['start.sh', 'immich']
+    volumes:
+      - ${UPLOAD_LOCATION}:/usr/src/app/upload
+      - ${LIBRARY_LOCATION:-${UPLOAD_LOCATION}}:/usr/src/app/library
+      - ${THUMB_LOCATION}:/usr/src/app/upload/thumbs
+      - ${PROFILE_LOCATION}:/usr/src/app/upload/profile
+      - ${VIDEO_LOCATION}:/usr/src/app/upload/encoded-video
+      - /etc/localtime:/etc/localtime:ro
+    env_file:
+      - .env
+    environment:
+      - DB_HOSTNAME=${DB_HOSTNAME}
+      - DB_PORT=${DB_PORT}
+      - DB_USERNAME=${DB_USERNAME}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_DATABASE_NAME=${DB_DATABASE_NAME}
+      - REDIS_HOSTNAME=${REDIS_HOSTNAME}
+      - REDIS_PORT=${REDIS_PORT}
+      - REDIS_DBINDEX=${REDIS_DBINDEX}
+      - TZ=${TZ}
+      - JWT_SECRET=${JWT_SECRET}
+      - DISABLE_MACHINE_LEARNING=${DISABLE_MACHINE_LEARNING:-false}
+      - DISABLE_REVERSE_GEOCODING=${DISABLE_REVERSE_GEOCODING:-false}
+      - PUBLIC_LOGIN_PAGE_MESSAGE=${PUBLIC_LOGIN_PAGE_MESSAGE}
+      - LOG_LEVEL=${LOG_LEVEL:-log}
+    ports:
+      - ${IMMICH_PORT:-2283}:3001
+    depends_on:
+      - redis
+      - database
+    networks:
+      - immich
+    mem_limit: ${IMMICH_SERVER_MEMORY_LIMIT:-4g}
+    mem_reservation: 1g
+
+  ###########################################
+  # Immich Machine Learning
+  ###########################################
+  immich-machine-learning:
+    container_name: immich_machine_learning
+    image: ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION:-release}
+    restart: unless-stopped
+    volumes:
+      - model-cache:/cache
+      - /etc/localtime:/etc/localtime:ro
+    env_file:
+      - .env
+    environment:
+      - TZ=${TZ}
+      - DB_HOSTNAME=${DB_HOSTNAME}
+      - DB_PORT=${DB_PORT}
+      - DB_USERNAME=${DB_USERNAME}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - DB_DATABASE_NAME=${DB_DATABASE_NAME}
+      - REDIS_HOSTNAME=${REDIS_HOSTNAME}
+      - REDIS_PORT=${REDIS_PORT}
+    networks:
+      - immich
+    mem_limit: ${IMMICH_ML_MEMORY_LIMIT:-2g}
+    mem_reservation: 512m
+
+  ###########################################
+  # PostgreSQL Database
+  ###########################################
+  database:
+    container_name: immich_postgres
+    image: tensorchord/pgvecto-rs:pg14-v0.2.0
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_DB: ${DB_DATABASE_NAME}
+      # Performance tuning
+      POSTGRES_INITDB_ARGS: '-E UTF8 --lc-collate=C --lc-ctype=C'
+    volumes:
+      - ${DB_DATA_LOCATION}:/var/lib/postgresql/data
+      - /etc/localtime:/etc/localtime:ro
+    networks:
+      - immich
+    command: >
+      postgres
+      -c shared_buffers=${POSTGRES_SHARED_BUFFERS:-512MB}
+      -c effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-2GB}
+      -c maintenance_work_mem=256MB
+      -c checkpoint_completion_target=0.9
+      -c wal_buffers=16MB
+      -c default_statistics_target=100
+      -c random_page_cost=1.1
+      -c effective_io_concurrency=200
+      -c work_mem=16MB
+      -c min_wal_size=1GB
+      -c max_wal_size=4GB
+      -c max_worker_processes=4
+      -c max_parallel_workers_per_gather=2
+      -c max_parallel_workers=4
+      -c max_parallel_maintenance_workers=2
+    mem_limit: ${POSTGRES_MEMORY_LIMIT:-2g}
+    mem_reservation: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME} -d ${DB_DATABASE_NAME}"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  ###########################################
+  # Redis Cache
+  ###########################################
+  redis:
+    container_name: immich_redis
+    image: redis:7.2-alpine
+    restart: unless-stopped
+    networks:
+      - immich
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+    mem_limit: 512m
+    mem_reservation: 128m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+###########################################
+# Networks
+###########################################
+networks:
+  immich:
+    driver: bridge
+    name: immich_network
+
+###########################################
+# Volumes
+###########################################
+volumes:
+  model-cache:
+    name: immich_model_cache

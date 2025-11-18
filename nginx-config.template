@@ -1,0 +1,179 @@
+###########################################
+# Nginx Reverse Proxy Configuration for Immich
+# This template provides HTTPS support with Let's Encrypt
+###########################################
+
+# IMPORTANT: Before using this configuration:
+# 1. Replace DOMAIN_NAME with your actual domain (e.g., immich.yourdomain.com)
+# 2. Replace IMMICH_PORT with your Immich port (default: 2283)
+# 3. Install certbot: sudo apt-get install certbot python3-certbot-nginx
+# 4. Obtain SSL certificate: sudo certbot --nginx -d DOMAIN_NAME
+# 5. Copy this file to: /etc/nginx/sites-available/immich
+# 6. Create symlink: sudo ln -s /etc/nginx/sites-available/immich /etc/nginx/sites-enabled/
+# 7. Test config: sudo nginx -t
+# 8. Reload nginx: sudo systemctl reload nginx
+
+# Rate limiting to prevent abuse
+limit_req_zone $binary_remote_addr zone=immich_limit:10m rate=10r/s;
+limit_req_status 429;
+
+# Upstream server
+upstream immich_server {
+    server localhost:IMMICH_PORT;
+    keepalive 32;
+}
+
+# HTTP - Redirect to HTTPS
+server {
+    listen 80;
+    listen [::]:80;
+    server_name DOMAIN_NAME;
+
+    # Let's Encrypt challenge
+    location /.well-known/acme-challenge/ {
+        root /var/www/html;
+    }
+
+    # Redirect all other traffic to HTTPS
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# HTTPS - Main server block
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name DOMAIN_NAME;
+
+    # SSL certificates (managed by certbot)
+    ssl_certificate /etc/letsencrypt/live/DOMAIN_NAME/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/DOMAIN_NAME/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    # Security headers
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header X-XSS-Protection "1; mode=block" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    # Logging
+    access_log /var/log/nginx/immich_access.log;
+    error_log /var/log/nginx/immich_error.log;
+
+    # Client upload size (adjust based on your needs)
+    # Immich needs large uploads for videos
+    client_max_body_size 50000M;
+
+    # Timeouts for large uploads
+    client_body_timeout 600s;
+    client_header_timeout 600s;
+    keepalive_timeout 650s;
+    send_timeout 600s;
+    proxy_connect_timeout 600s;
+    proxy_send_timeout 600s;
+    proxy_read_timeout 600s;
+
+    # Buffering settings
+    client_body_buffer_size 512k;
+    proxy_buffering off;
+
+    # Main Immich application
+    location / {
+        # Rate limiting
+        limit_req zone=immich_limit burst=20 nodelay;
+
+        # Proxy settings
+        proxy_pass http://immich_server;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $server_name;
+
+        # WebSocket support
+        proxy_redirect off;
+        proxy_buffering off;
+    }
+
+    # API endpoints - optimized for uploads
+    location /api {
+        # Higher rate limit for authenticated API calls
+        limit_req zone=immich_limit burst=50 nodelay;
+
+        proxy_pass http://immich_server;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # Disable buffering for uploads
+        proxy_request_buffering off;
+        proxy_buffering off;
+    }
+}
+
+###########################################
+# Alternative: Simple HTTP configuration (no SSL)
+# Use this if you're behind a VPN or on a local network
+# Uncomment the section below and comment out the HTTPS section above
+###########################################
+
+# server {
+#     listen 80;
+#     listen [::]:80;
+#     server_name DOMAIN_NAME;
+#
+#     # Logging
+#     access_log /var/log/nginx/immich_access.log;
+#     error_log /var/log/nginx/immich_error.log;
+#
+#     # Client upload size
+#     client_max_body_size 50000M;
+#
+#     # Timeouts
+#     client_body_timeout 600s;
+#     client_header_timeout 600s;
+#     keepalive_timeout 650s;
+#     send_timeout 600s;
+#     proxy_connect_timeout 600s;
+#     proxy_send_timeout 600s;
+#     proxy_read_timeout 600s;
+#
+#     # Main location
+#     location / {
+#         limit_req zone=immich_limit burst=20 nodelay;
+#
+#         proxy_pass http://immich_server;
+#         proxy_http_version 1.1;
+#         proxy_set_header Upgrade $http_upgrade;
+#         proxy_set_header Connection "upgrade";
+#         proxy_set_header Host $host;
+#         proxy_set_header X-Real-IP $remote_addr;
+#         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#         proxy_set_header X-Forwarded-Proto $scheme;
+#
+#         proxy_redirect off;
+#         proxy_buffering off;
+#     }
+#
+#     location /api {
+#         limit_req zone=immich_limit burst=50 nodelay;
+#
+#         proxy_pass http://immich_server;
+#         proxy_http_version 1.1;
+#         proxy_set_header Host $host;
+#         proxy_set_header X-Real-IP $remote_addr;
+#         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#         proxy_set_header X-Forwarded-Proto $scheme;
+#
+#         proxy_request_buffering off;
+#         proxy_buffering off;
+#     }
+# }

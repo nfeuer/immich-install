@@ -1,0 +1,5 @@
+email,first_name,last_name,password
+john.doe@example.com,John,Doe,
+jane.doe@example.com,Jane,Doe,
+bob.smith@example.com,Bob,Smith,custom_password_here
+alice.johnson@example.com,Alice,Johnson,

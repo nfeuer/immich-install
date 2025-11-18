@@ -1,0 +1,30 @@
+# Environment and credentials
+.env
+.credentials
+user-credentials.txt
+batch-user-credentials.txt
+
+# Logs
+*.log
+backup.log
+
+# Backups (if stored locally)
+backups/
+
+# User data CSV files
+users.csv
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor files
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Temporary files
+*.tmp
+tmp/
